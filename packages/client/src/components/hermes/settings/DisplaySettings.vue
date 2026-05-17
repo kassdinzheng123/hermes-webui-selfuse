@@ -16,6 +16,18 @@ const themeOptions = [
   { label: t('settings.display.themeSystem'), value: 'system' },
 ]
 
+const messageFontOptions = [
+  { label: t('settings.display.fontResearchReading'), value: 'research-reading' },
+  { label: t('settings.display.fontUi'), value: 'ui' },
+  { label: t('settings.display.fontSystem'), value: 'system' },
+]
+
+const fontSizeOptions = [
+  { label: t('settings.display.fontSizeSmall'), value: 'small' },
+  { label: t('settings.display.fontSizeMedium'), value: 'medium' },
+  { label: t('settings.display.fontSizeLarge'), value: 'large' },
+]
+
 async function save(values: Record<string, any>) {
   try {
     await settingsStore.saveSection('display', values)
@@ -37,6 +49,12 @@ function handleThemeChange(val: string) {
     <SettingRow :label="t('settings.display.theme')" :hint="t('settings.display.themeHint')">
       <NSelect :value="brightness" :options="themeOptions" size="small" :consistent-menu-width="false" class="input-sm" @update:value="handleThemeChange" />
     </SettingRow>
+    <SettingRow :label="t('settings.display.messageFont')" :hint="t('settings.display.messageFontHint')">
+      <NSelect :value="settingsStore.display.message_font || 'research-reading'" :options="messageFontOptions" size="small" :consistent-menu-width="false" class="input-md" @update:value="v => save({ message_font: v })" />
+    </SettingRow>
+    <SettingRow :label="t('settings.display.fontSize')" :hint="t('settings.display.fontSizeHint')">
+      <NSelect :value="settingsStore.display.font_size || 'medium'" :options="fontSizeOptions" size="small" :consistent-menu-width="false" class="input-sm" @update:value="v => save({ font_size: v })" />
+    </SettingRow>
     <SettingRow :label="t('settings.display.streaming')" :hint="t('settings.display.streamingHint')">
       <NSwitch :value="settingsStore.display.streaming" @update:value="v => save({ streaming: v })" />
     </SettingRow>
@@ -45,6 +63,9 @@ function handleThemeChange(val: string) {
     </SettingRow>
     <SettingRow :label="t('settings.display.showReasoning')" :hint="t('settings.display.showReasoningHint')">
       <NSwitch :value="settingsStore.display.show_reasoning" @update:value="v => save({ show_reasoning: v })" />
+    </SettingRow>
+    <SettingRow :label="t('settings.display.autoHtmlPreview')" :hint="t('settings.display.autoHtmlPreviewHint')">
+      <NSwitch :value="settingsStore.display.auto_html_preview !== false" @update:value="v => save({ auto_html_preview: v })" />
     </SettingRow>
     <SettingRow :label="t('settings.display.showCost')" :hint="t('settings.display.showCostHint')">
       <NSwitch :value="settingsStore.display.show_cost" @update:value="v => save({ show_cost: v })" />

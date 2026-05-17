@@ -8,11 +8,13 @@ import { useTheme } from '@/composables/useTheme'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { useKeyboard } from '@/composables/useKeyboard'
 import { useAppStore } from '@/stores/hermes/app'
+import { useSettingsStore } from '@/stores/hermes/settings'
 import SessionSearchModal from '@/components/hermes/chat/SessionSearchModal.vue'
 
 const { isDark, isComic } = useTheme()
 const { t } = useI18n()
 const appStore = useAppStore()
+const settingsStore = useSettingsStore()
 const route = useRoute()
 const router = useRouter()
 const ready = ref(false)
@@ -32,6 +34,17 @@ const nodeVersionLow = computed(() => {
 watch(() => route.path, () => {
   appStore.closeSidebar()
 })
+
+watch(
+  () => settingsStore.display,
+  (display) => {
+    const messageFont = display.message_font || 'research-reading'
+    const fontSize = display.font_size || 'medium'
+    document.documentElement.dataset.messageFont = messageFont
+    document.documentElement.dataset.fontSize = fontSize
+  },
+  { immediate: true, deep: true },
+)
 
 // Wait for router to resolve before rendering layout
 router.isReady().then(() => {

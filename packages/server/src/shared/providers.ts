@@ -9,37 +9,10 @@ export interface ProviderPreset {
   base_url: string
   models: string[]
   builtin: boolean
-  api_mode?: 'chat_completions' | 'codex_responses' | 'anthropic_messages' | 'bedrock_converse' | 'codex_app_server'
+  api_mode?: 'openai' | 'anthropic' | 'anthropic_messages'
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
-  {
-    label: 'Codex-apikey.fun',
-    value: 'fun-codex',
-    builtin: true,
-    base_url: 'https://api.apikey.fun/v1',
-    api_mode: 'codex_responses',
-    models: [
-      'gpt-5.5',
-      'gpt-5.4',
-      'gpt-5.4-mini',
-      'gpt-5.3-codex',
-      'gpt-5.3-codex-spark',
-    ],
-  },
-  {
-    label: 'Claude-apikey.fun',
-    value: 'fun-claude',
-    builtin: true,
-    base_url: 'https://api.apikey.fun',
-    api_mode: "anthropic_messages",
-    models: [
-      'claude-opus-4-7',
-      'claude-opus-4-6',
-      'claude-sonnet-4-6',
-      'claude-haiku-4-5'
-    ],
-  },
   {
     label: 'Anthropic',
     value: 'anthropic',
@@ -118,18 +91,6 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     label: 'xAI',
     value: 'xai',
-    builtin: true,
-    base_url: 'https://api.x.ai/v1',
-    models: [
-      'grok-4.3',
-      'grok-4.20-0309-reasoning',
-      'grok-4.20-0309-non-reasoning',
-      'grok-4.20-multi-agent-0309',
-    ],
-  },
-  {
-    label: 'xAI Grok OAuth (SuperGrok Subscription)',
-    value: 'xai-oauth',
     builtin: true,
     base_url: 'https://api.x.ai/v1',
     models: [

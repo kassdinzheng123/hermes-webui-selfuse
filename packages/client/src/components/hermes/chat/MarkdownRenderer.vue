@@ -19,8 +19,10 @@ import { downloadFile, getDownloadUrl } from '@/api/hermes/download'
 const props = withDefaults(defineProps<{
     content: string
     mentionNames?: string[]
+    autoOpenHtmlPreview?: boolean
 }>(), {
     mentionNames: () => [],
+    autoOpenHtmlPreview: false,
 })
 
 const { t } = useI18n()
@@ -38,10 +40,88 @@ const md: MarkdownIt = new MarkdownItConstructor({
 
 const defaultFenceRenderer = md.renderer.rules.fence?.bind(md.renderer.rules)
 
+const HTML_LANGUAGE_ALIASES = new Set(['html', 'htm'])
+const HTML_DOCUMENT_REGEX = /^(?:<!doctype\s+html\b[^>]*>\s*)?<html\b[\s\S]*<\/html>$/i
+
+function normalizeFenceLanguage(info?: string): string {
+  return (info || '').trim().split(/\s+/)[0].toLowerCase()
+}
+
+function isHtmlPreviewContent(content: string): boolean {
+  return HTML_DOCUMENT_REGEX.test(content.trim())
+}
+
+function shouldRenderHtmlPreview(info: string | undefined, content: string): boolean {
+  const language = normalizeFenceLanguage(info)
+  return HTML_LANGUAGE_ALIASES.has(language) || (!language && isHtmlPreviewContent(content))
+}
+
+function escapeHtmlAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+}
+
+function buildHtmlPreviewSrcDoc(htmlContent: string): string {
+  if (!htmlContent.trim()) {
+    return '<!DOCTYPE html><html><body></body></html>'
+  }
+
+  if (/<\/body>/i.test(htmlContent)) {
+    return htmlContent
+  }
+
+  if (/<\/html>/i.test(htmlContent)) {
+    return htmlContent.replace(/<\/html>/i, '<body></body></html>')
+  }
+
+  return `<!DOCTYPE html><html><body>${htmlContent}</body></html>`
+}
+
+function getHtmlPreviewIndex(env: any): number {
+  if (!Array.isArray(env.htmlPreviews)) {
+    env.htmlPreviews = []
+  }
+  const index = env.htmlPreviews.length
+  env.htmlPreviews.push(String(env.currentHtmlPreviewContent || ''))
+  return index
+}
+
+function renderHtmlPreviewFrame(htmlContent: string, index: number, surface = false): string {
+  const srcDoc = escapeHtmlAttribute(buildHtmlPreviewSrcDoc(htmlContent.trim()))
+  return `<section class="html-preview-card${surface ? ' html-preview-card--surface' : ''}">
+    <div class="html-preview-header">
+      <div class="html-preview-title">
+        <span class="html-preview-dot"></span>
+        <span>HTML Preview</span>
+      </div>
+      <div class="html-preview-actions">
+        <button type="button" class="html-preview-action" data-html-preview-action="open" data-html-preview-index="${index}">Open</button>
+        <button type="button" class="html-preview-action" data-html-preview-action="download" data-html-preview-index="${index}">Download</button>
+      </div>
+    </div>
+    <iframe
+      class="html-preview-frame"
+      title="HTML Preview"
+      sandbox="allow-scripts allow-forms allow-popups allow-modals"
+      referrerpolicy="no-referrer"
+      srcdoc="${srcDoc}"
+    ></iframe>
+  </section>`
+}
+
 md.renderer.rules.fence = (tokens, idx, options, env, self) => {
   const token = tokens[idx]
   if (isMermaidFence(token.info)) {
     return renderMermaidPlaceholder(token.content)
+  }
+
+  if (shouldRenderHtmlPreview(token.info, token.content)) {
+    env.currentHtmlPreviewContent = token.content
+    const index = getHtmlPreviewIndex(env)
+    delete env.currentHtmlPreviewContent
+    return renderHtmlPreviewFrame(token.content, index, true)
   }
 
   if (defaultFenceRenderer) {
@@ -54,6 +134,11 @@ md.renderer.rules.fence = (tokens, idx, options, env, self) => {
 const markdownBody = ref<HTMLElement | null>(null)
 const componentId = `hermes-mermaid-${Math.random().toString(36).slice(2)}`
 const previewUrl = ref<string | null>(null)
+const htmlPreviewContent = ref<string | null>(null)
+const htmlPreviewScale = ref(1)
+const htmlPreviewRefreshKey = ref(0)
+const htmlPreviewFullscreen = ref(false)
+const lastAutoOpenedHtmlKey = ref('')
 let renderGeneration = 0
 let unmounted = false
 
@@ -65,8 +150,18 @@ function normalizeLocalFilePath(path: string): string {
   return /^[a-zA-Z]:\\/.test(path) ? path.replace(/\\/g, '/') : path
 }
 
-const renderedHtml = computed(() => {
-  let html = md.render(repairNestedMarkdownFences(props.content))
+const renderResult = computed(() => {
+  const normalizedContent = props.content.trim()
+  const env: { htmlPreviews: string[]; currentHtmlPreviewContent?: string } = { htmlPreviews: [] }
+  let html: string
+  if (isHtmlPreviewContent(normalizedContent)) {
+    env.currentHtmlPreviewContent = normalizedContent
+    const index = getHtmlPreviewIndex(env)
+    delete env.currentHtmlPreviewContent
+    html = renderHtmlPreviewFrame(normalizedContent, index, true)
+  } else {
+    html = md.render(repairNestedMarkdownFences(props.content), env)
+  }
 
   // Replace image src paths with download URLs
   html = html.replace(/\bsrc=(["'])([^"']+)\1/g, (match, quote, path) => {
@@ -118,8 +213,66 @@ const renderedHtml = computed(() => {
     const re = new RegExp(`(?<=[\\s>]|^)@(${escaped.join('|')})(?=\\s|$)`, 'gi')
     html = html.replace(re, '<span class="mention-highlight">@$1</span>')
   }
-  return html
+  return { html, htmlPreviews: env.htmlPreviews }
 })
+
+const renderedHtml = computed(() => renderResult.value.html)
+const htmlPreviews = computed(() => renderResult.value.htmlPreviews)
+const htmlPreviewSrcDoc = computed(() => buildHtmlPreviewSrcDoc(htmlPreviewContent.value || ''))
+
+watch(
+  () => [props.autoOpenHtmlPreview, props.content, htmlPreviews.value.length] as const,
+  () => {
+    if (!props.autoOpenHtmlPreview || htmlPreviews.value.length === 0) return
+    const key = `${props.content.length}:${htmlPreviews.value[0].slice(0, 80)}`
+    if (lastAutoOpenedHtmlKey.value === key) return
+    lastAutoOpenedHtmlKey.value = key
+    openHtmlPreview(htmlPreviews.value[0])
+  },
+  { flush: 'post' },
+)
+
+function openHtmlPreview(content: string): void {
+  htmlPreviewContent.value = content
+  htmlPreviewScale.value = 1
+  htmlPreviewRefreshKey.value += 1
+  htmlPreviewFullscreen.value = false
+}
+
+function closeHtmlPreview(): void {
+  htmlPreviewContent.value = null
+  htmlPreviewFullscreen.value = false
+}
+
+function refreshHtmlPreview(): void {
+  htmlPreviewRefreshKey.value += 1
+}
+
+function zoomHtmlPreview(delta: number): void {
+  htmlPreviewScale.value = Math.min(2, Math.max(0.5, Math.round((htmlPreviewScale.value + delta) * 10) / 10))
+}
+
+function sanitizeFilename(value: string): string {
+  return value.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 80)
+}
+
+function htmlPreviewFilename(content: string): string {
+  const title = content.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]
+  const safeTitle = title ? sanitizeFilename(title) : ''
+  return `${safeTitle || 'html-preview'}.html`
+}
+
+function downloadHtmlPreview(content: string): void {
+  const blob = new Blob([content], { type: 'text/html;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = htmlPreviewFilename(content)
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
 
 function renderMermaidFallback(element: HTMLElement, source: string): void {
   element.outerHTML = renderHighlightedCodeBlock(source, 'mermaid', t('common.copy'))
@@ -268,6 +421,21 @@ async function handleMarkdownClick(event: MouseEvent): Promise<void> {
 
   const target = event.target as HTMLElement
 
+  const htmlAction = target.closest('[data-html-preview-action]') as HTMLElement | null
+  if (htmlAction) {
+    event.preventDefault()
+    event.stopPropagation()
+    const index = Number(htmlAction.dataset.htmlPreviewIndex || 0)
+    const content = htmlPreviews.value[index]
+    if (!content) return
+    if (htmlAction.dataset.htmlPreviewAction === 'download') {
+      downloadHtmlPreview(content)
+      return
+    }
+    openHtmlPreview(content)
+    return
+  }
+
   // Handle image clicks for preview
   const img = target.closest('img') as HTMLImageElement | null
   if (img) {
@@ -344,13 +512,48 @@ async function handleMarkdownClick(event: MouseEvent): Promise<void> {
       <img :src="previewUrl" class="image-preview-img" @click="previewUrl = null" />
     </div>
   </Teleport>
+  <Teleport to="body">
+    <div v-if="htmlPreviewContent" class="html-preview-overlay" :class="{ fullscreen: htmlPreviewFullscreen }">
+      <div class="html-preview-modal">
+        <header class="html-preview-modal-header">
+          <div class="html-preview-modal-title">
+            <span class="html-preview-dot"></span>
+            <span>HTML Preview</span>
+          </div>
+          <div class="html-preview-modal-actions">
+            <button type="button" @click="zoomHtmlPreview(-0.1)">−</button>
+            <span>{{ Math.round(htmlPreviewScale * 100) }}%</span>
+            <button type="button" @click="zoomHtmlPreview(0.1)">+</button>
+            <button type="button" @click="refreshHtmlPreview">Reload</button>
+            <button type="button" @click="downloadHtmlPreview(htmlPreviewContent)">Download</button>
+            <button type="button" @click="htmlPreviewFullscreen = !htmlPreviewFullscreen">
+              {{ htmlPreviewFullscreen ? 'Exit Fullscreen' : 'Fullscreen' }}
+            </button>
+            <button type="button" @click="closeHtmlPreview">Close</button>
+          </div>
+        </header>
+        <div class="html-preview-modal-body">
+          <iframe
+            :key="htmlPreviewRefreshKey"
+            class="html-preview-modal-frame"
+            :srcdoc="htmlPreviewSrcDoc"
+            title="HTML Preview"
+            sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+            referrerpolicy="no-referrer"
+            :style="{ width: `${100 / htmlPreviewScale}%`, height: `${100 / htmlPreviewScale}%`, transform: `scale(${htmlPreviewScale})` }"
+          ></iframe>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <style lang="scss">
 @use '@/styles/variables' as *;
 
 .markdown-body {
-  font-size: 14px;
+  font-family: $font-message;
+  font-size: var(--chat-font-size);
   line-height: 1.65;
   min-width: 0;
   max-width: 100%;
@@ -545,6 +748,116 @@ async function handleMarkdownClick(event: MouseEvent): Promise<void> {
     align-items: center;
     justify-content: center;
   }
+
+  .html-preview-card {
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 980px);
+    min-width: min(100%, 320px);
+    height: min(72vh, 640px);
+    min-height: 320px;
+    margin: 10px 0;
+    overflow: hidden;
+    border: 1px solid $border-color;
+    border-radius: $radius-md;
+    background: $bg-card;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  }
+
+  .html-preview-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 34px;
+    padding: 0 12px;
+    border-bottom: 1px solid $border-light;
+    color: $text-secondary;
+    background: rgba(var(--accent-primary-rgb), 0.04);
+    font-family: $font-ui;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .html-preview-title,
+  .html-preview-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .html-preview-action {
+    appearance: none;
+    border: 1px solid $border-light;
+    border-radius: 999px;
+    background: $bg-card;
+    color: $text-secondary;
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+    line-height: 1;
+    padding: 5px 9px;
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+
+    &:hover {
+      color: $text-primary;
+      border-color: $border-color;
+      background: rgba(var(--accent-primary-rgb), 0.06);
+    }
+  }
+
+  .html-preview-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: $success;
+    box-shadow: 0 0 0 3px rgba(var(--success-rgb), 0.12);
+  }
+
+  .html-preview-frame {
+    width: 100%;
+    height: 100%;
+    flex: 1;
+    border: 0;
+    background: #ffffff;
+  }
+}
+
+.message.assistant:has(.html-preview-card--surface) {
+  .msg-body {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .msg-content {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .message-bubble,
+  .markdown-body,
+  .html-preview-card {
+    width: 100%;
+  }
+
+  .message-bubble {
+    padding: 0;
+    overflow: hidden;
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+
+  .markdown-body {
+    line-height: 1;
+    overflow: visible;
+  }
+
+  .html-preview-card--surface {
+    height: min(78vh, 760px);
+    margin: 0;
+    border-radius: 10px;
+    box-shadow: none;
+  }
 }
 
 .image-preview-overlay {
@@ -564,5 +877,104 @@ async function handleMarkdownClick(event: MouseEvent): Promise<void> {
   object-fit: contain;
   border-radius: 4px;
   cursor: pointer;
+}
+
+.html-preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.72);
+
+  &.fullscreen {
+    padding: 0;
+
+    .html-preview-modal {
+      width: 100vw;
+      height: 100vh;
+      border-radius: 0;
+    }
+  }
+}
+
+.html-preview-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(1180px, 94vw);
+  height: min(820px, 88vh);
+  overflow: hidden;
+  border: 1px solid $border-color;
+  border-radius: $radius-lg;
+  background: $bg-card;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+}
+
+.html-preview-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-bottom: 1px solid $border-color;
+  background: $bg-card;
+}
+
+.html-preview-modal-title,
+.html-preview-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.html-preview-modal-title {
+  color: $text-primary;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.html-preview-modal-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+
+  button {
+    min-height: 28px;
+    padding: 4px 9px;
+    border: 1px solid $border-light;
+    border-radius: 999px;
+    background: $bg-card;
+    color: $text-secondary;
+    cursor: pointer;
+    font-family: $font-ui;
+    font-size: 12px;
+
+    &:hover {
+      color: $text-primary;
+      border-color: $border-color;
+      background: rgba(var(--accent-primary-rgb), 0.06);
+    }
+  }
+}
+
+.html-preview-modal-body {
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  background:
+    radial-gradient(rgba(var(--text-primary-rgb), 0.1) 1px, transparent 1px),
+    $bg-secondary;
+  background-size: 20px 20px;
+}
+
+.html-preview-modal-frame {
+  display: block;
+  min-width: 320px;
+  min-height: 320px;
+  border: 0;
+  background: #ffffff;
+  transform-origin: top left;
 }
 </style>

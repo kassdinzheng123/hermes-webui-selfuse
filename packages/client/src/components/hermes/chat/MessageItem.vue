@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Message, ContentBlock } from "@/stores/hermes/chat";
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import { useMessage } from "naive-ui";
 import { downloadFile } from "@/api/hermes/download";
@@ -234,12 +234,29 @@ const thinkingStreamingNow = computed(() => {
 });
 
 const thinkingOverride = ref<boolean | null>(null);
+const htmlAutoOpenToken = ref(0);
 
 const thinkingExpanded = computed(() => {
   if (thinkingStreamingNow.value) return true;
   if (thinkingOverride.value !== null) return thinkingOverride.value;
   return !!settingsStore.display.show_reasoning;
 });
+
+watch(
+  () => props.message.isStreaming,
+  (isStreaming, wasStreaming) => {
+    if (props.message.role === 'assistant' && wasStreaming && !isStreaming) {
+      htmlAutoOpenToken.value += 1;
+    }
+  },
+);
+
+const shouldAutoOpenHtmlPreview = computed(() =>
+  props.message.role === 'assistant' &&
+  !props.message.isStreaming &&
+  htmlAutoOpenToken.value > 0 &&
+  settingsStore.display.auto_html_preview !== false,
+);
 
 function toggleThinking() {
   thinkingOverride.value = !thinkingExpanded.value;
@@ -868,6 +885,7 @@ onBeforeUnmount(() => {
             <MarkdownRenderer
               v-if="parsedThinking.body && message.role === 'assistant'"
               :content="parsedThinking.body"
+              :auto-open-html-preview="shouldAutoOpenHtmlPreview"
             />
 
             <!-- Render user message content -->
@@ -915,6 +933,7 @@ onBeforeUnmount(() => {
             <MarkdownRenderer
               v-if="message.role === 'assistant' && message.content && !parsedThinking.body"
               :content="message.content"
+              :auto-open-html-preview="shouldAutoOpenHtmlPreview"
             />
 
             <!-- Render system message content -->
@@ -1081,7 +1100,7 @@ onBeforeUnmount(() => {
 
 .message-bubble {
   padding: 10px 14px;
-  font-size: 14px;
+  font-size: var(--chat-font-size);
   line-height: 1.65;
   word-break: break-word;
   border-radius: 10px;

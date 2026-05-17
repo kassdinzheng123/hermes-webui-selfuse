@@ -3,15 +3,9 @@ import { ref, computed, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import MessageItem from "./MessageItem.vue";
 import { useChatStore } from "@/stores/hermes/chat";
-import thinkingVideoLight from "@/assets/thinking-light.mp4";
-import thinkingVideoDark from "@/assets/thinking-dark.mp4";
-import { useTheme } from "@/composables/useTheme";
-import { useToolTraceVisibility } from "@/composables/useToolTraceVisibility";
 
 const chatStore = useChatStore();
 const { t } = useI18n();
-const { isDark } = useTheme();
-const { toolTraceVisible } = useToolTraceVisibility();
 const listRef = ref<HTMLElement>();
 
 function formatTokens(n: number): string {
@@ -43,16 +37,9 @@ const currentToolCalls = computed(() => {
   return [...tools].reverse();
 });
 
-const visibleToolCalls = computed(() =>
-  toolTraceVisible.value ? currentToolCalls.value.filter((tool) => !!tool.toolName) : [],
-);
-
-const displayMessages = computed(() => {
-  const currentToolIds = new Set(currentToolCalls.value.map((tool) => tool.id));
-  return chatStore.messages.filter((m) => {
-    if (m.role === "tool") {
-      return toolTraceVisible.value && !!m.toolName && !(chatStore.isRunActive && currentToolIds.has(m.id));
-    }
+const displayMessages = computed(() =>
+  chatStore.messages.filter((m) => {
+    if (m.role === "tool") return false;
     if (
       m.role === "assistant" &&
       m.isStreaming &&
@@ -63,8 +50,8 @@ const displayMessages = computed(() => {
       return false;
     }
     return true;
-  });
-});
+  }),
+);
 
 const queuedMessages = computed(() => {
   const sid = chatStore.activeSessionId;
@@ -172,15 +159,11 @@ watch(currentToolCalls, () => {
     />
     <Transition name="fade">
       <div v-if="chatStore.isRunActive || chatStore.abortState" class="streaming-indicator">
-        <video
-          :src="isDark ? thinkingVideoDark : thinkingVideoLight"
-          autoplay
-          loop
-          muted
-          playsinline
-          class="thinking-video"
-        />
-        <div v-if="visibleToolCalls.length > 0 || chatStore.compressionState || chatStore.abortState" class="tool-calls-panel">
+        <div v-if="currentToolCalls.length === 0 && !chatStore.compressionState && !chatStore.abortState" class="thinking-status">
+          <span class="tool-call-spinner"></span>
+          <span>{{ t('chat.thinkingInProgress') }}</span>
+        </div>
+        <div v-if="currentToolCalls.length > 0 || chatStore.compressionState || chatStore.abortState" class="tool-calls-panel">
           <!-- Abort indicator -->
           <div v-if="chatStore.abortState" class="tool-call-item compression-item">
             <svg
@@ -263,7 +246,7 @@ watch(currentToolCalls, () => {
           </div>
           <!-- Tool calls -->
           <div
-            v-for="tc in visibleToolCalls"
+            v-for="tc in currentToolCalls"
             :key="tc.id"
             class="tool-call-item"
           >
@@ -622,13 +605,19 @@ watch(currentToolCalls, () => {
   align-items: flex-start;
   gap: 12px;
   padding: 4px;
-  .thinking-video {
-    width: 120px;
-    height: 213px;
-    border-radius: $radius-md;
-    object-fit: contain;
-    flex-shrink: 0;
-  }
+}
+
+.thinking-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 5px 10px;
+  border: 1px solid $border-light;
+  border-radius: 999px;
+  color: $text-muted;
+  background: rgba(var(--accent-primary-rgb), 0.035);
+  font-size: 12px;
 }
 
 .tool-calls-panel {

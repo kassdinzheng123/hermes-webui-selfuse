@@ -45,6 +45,14 @@
   --text-on-overlay: #ffffff;
   --accent-info: #4a90d9;
 
+  // Typography — aligned with ../research-hub bilingual font stack.
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    '方正博雅宋简体', '方正博雅宋', 'SimSun', sans-serif;
+  --font-reading: 'Literata Repo', 'Literata', 'BoYaSong Repo', 'FZBoYaSongS-GB', '方正博雅宋',
+    'Songti SC', 'SimSun', Georgia, 'Times New Roman', serif;
+  --font-message: var(--font-reading);
+  --chat-font-size: 14px;
+
   // RGB components (for rgba() usage)
   --accent-primary-rgb: 51, 51, 51;
   --accent-hover-rgb: 26, 26, 26;
@@ -116,8 +124,33 @@
 
   // Comic-specific
   --font-ui: 'Comic Neue', 'ZCOOL KuaiLe', 'Zen Maru Gothic', 'Gaegu', cursive, sans-serif;
+  --font-message: var(--font-ui);
   --comic-border-width: 2.5px;
   --comic-shadow: 3px 3px 0px rgba(0, 0, 0, 0.15);
+}
+
+html[data-message-font='ui'] {
+  --font-message: var(--font-ui);
+}
+
+html[data-message-font='system'] {
+  --font-message: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+html[data-message-font='research-reading'] {
+  --font-message: var(--font-reading);
+}
+
+html[data-font-size='small'] {
+  --chat-font-size: 13px;
+}
+
+html[data-font-size='medium'] {
+  --chat-font-size: 14px;
+}
+
+html[data-font-size='large'] {
+  --chat-font-size: 16px;
 }
 
 .dark.comic {
@@ -169,6 +202,8 @@ $code-bg: var(--code-bg);
 
 // Typography
 $font-ui: var(--font-ui, 'Inter', system-ui, -apple-system, sans-serif);
+$font-reading: var(--font-reading, Georgia, 'Times New Roman', serif);
+$font-message: var(--font-message, var(--font-reading, Georgia, 'Times New Roman', serif));
 $font-code: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
 
 // Layout

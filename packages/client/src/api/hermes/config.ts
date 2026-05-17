@@ -11,6 +11,9 @@ export interface DisplayConfig {
   inline_diffs?: boolean
   show_cost?: boolean
   skin?: string
+  message_font?: 'research-reading' | 'ui' | 'system'
+  font_size?: 'small' | 'medium' | 'large'
+  auto_html_preview?: boolean
 }
 
 export interface AgentConfig {

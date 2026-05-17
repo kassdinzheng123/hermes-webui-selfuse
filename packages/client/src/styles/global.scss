@@ -2,6 +2,35 @@
 @use 'code-block';
 
 @font-face {
+  font-family: 'Literata Repo';
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('/fonts/english/literata/Literata[opsz,wght].woff2') format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'Literata Repo';
+  font-style: italic;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('/fonts/english/literata/Literata-Italic[opsz,wght].woff2') format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'BoYaSong Repo';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src:
+    local('FZBoYaSongS-GB'),
+    local('FZBYSJW--GB1-0'),
+    local('方正博雅宋简体'),
+    local('方正博雅宋'),
+    url('/fonts/chinese/founder/FZBoYaSong.ttf') format('truetype');
+}
+
+@font-face {
   font-family: 'Comic Neue';
   font-style: normal;
   font-weight: 400;
