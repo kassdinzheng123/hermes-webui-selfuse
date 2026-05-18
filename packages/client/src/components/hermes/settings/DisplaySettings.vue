@@ -64,9 +64,6 @@ function handleThemeChange(val: string) {
     <SettingRow :label="t('settings.display.showReasoning')" :hint="t('settings.display.showReasoningHint')">
       <NSwitch :value="settingsStore.display.show_reasoning" @update:value="v => save({ show_reasoning: v })" />
     </SettingRow>
-    <SettingRow :label="t('settings.display.autoHtmlPreview')" :hint="t('settings.display.autoHtmlPreviewHint')">
-      <NSwitch :value="settingsStore.display.auto_html_preview !== false" @update:value="v => save({ auto_html_preview: v })" />
-    </SettingRow>
     <SettingRow :label="t('settings.display.showCost')" :hint="t('settings.display.showCostHint')">
       <NSwitch :value="settingsStore.display.show_cost" @update:value="v => save({ show_cost: v })" />
     </SettingRow>

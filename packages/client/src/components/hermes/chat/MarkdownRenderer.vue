@@ -19,17 +19,19 @@ import { downloadFile, getDownloadUrl } from '@/api/hermes/download'
 const props = withDefaults(defineProps<{
     content: string
     mentionNames?: string[]
-    autoOpenHtmlPreview?: boolean
+    deferHtmlRender?: boolean
+    deferHtmlPlaceholder?: boolean
 }>(), {
     mentionNames: () => [],
-    autoOpenHtmlPreview: false,
+    deferHtmlRender: false,
+    deferHtmlPlaceholder: false,
 })
 
 const { t } = useI18n()
 const message = useMessage()
 
 const md: MarkdownIt = new MarkdownItConstructor({
-  html: false,
+  html: true,
   breaks: true,
   linkify: true,
   typographer: true,
@@ -63,20 +65,99 @@ function escapeHtmlAttribute(value: string): string {
     .replace(/</g, '&lt;')
 }
 
-function buildHtmlPreviewSrcDoc(htmlContent: string): string {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function isStandaloneHtmlFence(content: string): boolean {
+  const trimmed = content.trim()
+  const open = trimmed.match(/^(`{3,}|~{3,})[ \t]*(?:html|htm)(?:[ \t][^\n]*)?\n/i)
+  if (!open) return false
+
+  const fence = escapeRegExp(open[1])
+  const rest = trimmed.slice(open[0].length)
+  const anyCloseRe = new RegExp(`\n${fence}[ \t]*(?:\n|$)`)
+  const closingAtEndRe = new RegExp(`\n${fence}[ \t]*$`)
+
+  return !anyCloseRe.test(rest) || closingAtEndRe.test(trimmed)
+}
+
+function shouldDeferHtmlPreview(content: string): boolean {
+  const trimmed = content.trim()
+  return isHtmlPreviewContent(trimmed) || isStandaloneHtmlFence(trimmed)
+}
+
+function buildHtmlPreviewResizeScript(previewId: string): string {
+  return `<script>
+(() => {
+  const previewId = ${JSON.stringify(previewId)};
+  let resizeObserver;
+  let mutationObserver;
+  let frame = 0;
+  const readHeight = () => {
+    const doc = document.documentElement;
+    const body = document.body;
+    return Math.ceil(Math.max(
+      doc ? doc.scrollHeight : 0,
+      doc ? doc.offsetHeight : 0,
+      body ? body.scrollHeight : 0,
+      body ? body.offsetHeight : 0,
+      1
+    ));
+  };
+  const postHeight = () => {
+    parent.postMessage({ type: 'hermes-html-preview-size', previewId, height: readHeight() }, '*');
+  };
+  const schedule = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => requestAnimationFrame(postHeight));
+  };
+  window.addEventListener('load', schedule);
+  document.addEventListener('DOMContentLoaded', schedule);
+  try {
+    mutationObserver = new MutationObserver(schedule);
+    mutationObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+  } catch (_) {}
+  try {
+    if ('ResizeObserver' in window) {
+      resizeObserver = new ResizeObserver(schedule);
+      resizeObserver.observe(document.documentElement);
+      if (document.body) resizeObserver.observe(document.body);
+    }
+  } catch (_) {}
+  setTimeout(schedule, 0);
+  setTimeout(schedule, 100);
+  setTimeout(schedule, 500);
+  setInterval(postHeight, 1000);
+})();
+<\/script>`
+}
+
+function injectHtmlPreviewResizeScript(htmlDoc: string, previewId?: string): string {
+  if (!previewId) return htmlDoc
+  const script = buildHtmlPreviewResizeScript(previewId)
+  if (/<\/body>/i.test(htmlDoc)) {
+    return htmlDoc.replace(/<\/body>/i, `${script}</body>`)
+  }
+  if (/<\/html>/i.test(htmlDoc)) {
+    return htmlDoc.replace(/<\/html>/i, `${script}</html>`)
+  }
+  return `${htmlDoc}${script}`
+}
+
+function buildHtmlPreviewSrcDoc(htmlContent: string, previewId?: string): string {
+  let srcDoc: string
   if (!htmlContent.trim()) {
-    return '<!DOCTYPE html><html><body></body></html>'
+    srcDoc = '<!DOCTYPE html><html><body></body></html>'
+  } else if (/<\/body>/i.test(htmlContent)) {
+    srcDoc = htmlContent
+  } else if (/<\/html>/i.test(htmlContent)) {
+    srcDoc = htmlContent.replace(/<\/html>/i, '<body></body></html>')
+  } else {
+    srcDoc = `<!DOCTYPE html><html><body>${htmlContent}</body></html>`
   }
 
-  if (/<\/body>/i.test(htmlContent)) {
-    return htmlContent
-  }
-
-  if (/<\/html>/i.test(htmlContent)) {
-    return htmlContent.replace(/<\/html>/i, '<body></body></html>')
-  }
-
-  return `<!DOCTYPE html><html><body>${htmlContent}</body></html>`
+  return injectHtmlPreviewResizeScript(srcDoc, previewId)
 }
 
 function getHtmlPreviewIndex(env: any): number {
@@ -88,8 +169,18 @@ function getHtmlPreviewIndex(env: any): number {
   return index
 }
 
+function estimateStreamingTokens(content: string): number {
+  const text = content.trim()
+  if (!text) return 0
+  const cjkChars = text.match(/[\u3400-\u9fff\uf900-\ufaff]/g)?.length || 0
+  const nonCjkText = text.replace(/[\u3400-\u9fff\uf900-\ufaff]/g, ' ')
+  const wordLike = nonCjkText.match(/[A-Za-z0-9_]+(?:[-'][A-Za-z0-9_]+)?|[^\sA-Za-z0-9_]/g)?.length || 0
+  return Math.max(1, Math.round(cjkChars + wordLike * 1.3))
+}
+
 function renderHtmlPreviewFrame(htmlContent: string, index: number, surface = false): string {
-  const srcDoc = escapeHtmlAttribute(buildHtmlPreviewSrcDoc(htmlContent.trim()))
+  const previewId = `${componentId}-html-preview-${index}`
+  const srcDoc = escapeHtmlAttribute(buildHtmlPreviewSrcDoc(htmlContent.trim(), previewId))
   return `<section class="html-preview-card${surface ? ' html-preview-card--surface' : ''}">
     <div class="html-preview-header">
       <div class="html-preview-title">
@@ -104,10 +195,19 @@ function renderHtmlPreviewFrame(htmlContent: string, index: number, surface = fa
     <iframe
       class="html-preview-frame"
       title="HTML Preview"
+      data-html-preview-id="${previewId}"
       sandbox="allow-scripts allow-forms allow-popups allow-modals"
       referrerpolicy="no-referrer"
       srcdoc="${srcDoc}"
     ></iframe>
+  </section>`
+}
+
+function renderHtmlRenderingPlaceholder(): string {
+  return `<section class="html-preview-card html-preview-card--surface html-preview-card--loading" aria-live="polite" aria-busy="true">
+    <div class="html-rendering-placeholder">
+      <span class="html-rendering-text">渲染中…</span>
+    </div>
   </section>`
 }
 
@@ -138,7 +238,6 @@ const htmlPreviewContent = ref<string | null>(null)
 const htmlPreviewScale = ref(1)
 const htmlPreviewRefreshKey = ref(0)
 const htmlPreviewFullscreen = ref(false)
-const lastAutoOpenedHtmlKey = ref('')
 let renderGeneration = 0
 let unmounted = false
 
@@ -150,11 +249,22 @@ function normalizeLocalFilePath(path: string): string {
   return /^[a-zA-Z]:\\/.test(path) ? path.replace(/\\/g, '/') : path
 }
 
+const showHtmlRenderingPlaceholder = computed(() => (
+  props.deferHtmlRender &&
+  props.deferHtmlPlaceholder &&
+  shouldDeferHtmlPreview(props.content)
+))
+
+const htmlRenderingTokenCount = computed(() => estimateStreamingTokens(props.content))
+const formattedHtmlRenderingTokenCount = computed(() => htmlRenderingTokenCount.value.toLocaleString())
+
 const renderResult = computed(() => {
   const normalizedContent = props.content.trim()
   const env: { htmlPreviews: string[]; currentHtmlPreviewContent?: string } = { htmlPreviews: [] }
   let html: string
-  if (isHtmlPreviewContent(normalizedContent)) {
+  if (props.deferHtmlRender && showHtmlRenderingPlaceholder.value) {
+    html = renderHtmlRenderingPlaceholder()
+  } else if (isHtmlPreviewContent(normalizedContent) && !props.deferHtmlRender) {
     env.currentHtmlPreviewContent = normalizedContent
     const index = getHtmlPreviewIndex(env)
     delete env.currentHtmlPreviewContent
@@ -219,18 +329,6 @@ const renderResult = computed(() => {
 const renderedHtml = computed(() => renderResult.value.html)
 const htmlPreviews = computed(() => renderResult.value.htmlPreviews)
 const htmlPreviewSrcDoc = computed(() => buildHtmlPreviewSrcDoc(htmlPreviewContent.value || ''))
-
-watch(
-  () => [props.autoOpenHtmlPreview, props.content, htmlPreviews.value.length] as const,
-  () => {
-    if (!props.autoOpenHtmlPreview || htmlPreviews.value.length === 0) return
-    const key = `${props.content.length}:${htmlPreviews.value[0].slice(0, 80)}`
-    if (lastAutoOpenedHtmlKey.value === key) return
-    lastAutoOpenedHtmlKey.value = key
-    openHtmlPreview(htmlPreviews.value[0])
-  },
-  { flush: 'post' },
-)
 
 function openHtmlPreview(content: string): void {
   htmlPreviewContent.value = content
@@ -395,7 +493,26 @@ async function renderMermaidDiagrams(): Promise<void> {
   }
 }
 
+function handleHtmlPreviewSizeMessage(event: MessageEvent): void {
+  const data = event.data
+  if (!data || typeof data !== 'object') return
+  if (data.type !== 'hermes-html-preview-size') return
+  const previewId = typeof data.previewId === 'string' ? data.previewId : ''
+  if (!previewId.startsWith(`${componentId}-html-preview-`)) return
+  const rawHeight = Number(data.height)
+  if (!Number.isFinite(rawHeight) || rawHeight <= 0) return
+
+  const root = markdownBody.value
+  if (!root) return
+  const iframe = Array.from(root.querySelectorAll<HTMLIFrameElement>('.html-preview-frame'))
+    .find(frame => frame.dataset.htmlPreviewId === previewId)
+  if (!iframe) return
+
+  iframe.style.height = `${Math.ceil(Math.min(rawHeight, 120000))}px`
+}
+
 onMounted(() => {
+  window.addEventListener('message', handleHtmlPreviewSizeMessage)
   void renderMermaidDiagrams()
 })
 
@@ -404,6 +521,7 @@ watch(renderedHtml, () => {
 }, { flush: 'post' })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('message', handleHtmlPreviewSizeMessage)
   unmounted = true
   renderGeneration += 1
 })
@@ -506,7 +624,16 @@ async function handleMarkdownClick(event: MouseEvent): Promise<void> {
 </script>
 
 <template>
-  <div ref="markdownBody" class="markdown-body" v-html="renderedHtml" @click="handleMarkdownClick"></div>
+  <div v-if="showHtmlRenderingPlaceholder" ref="markdownBody" class="markdown-body" @click="handleMarkdownClick">
+    <section class="html-preview-card html-preview-card--surface html-preview-card--loading" aria-live="polite" aria-busy="true">
+      <div class="html-rendering-placeholder">
+        <span class="html-rendering-spinner"></span>
+        <span class="html-rendering-text">渲染中…</span>
+        <span class="html-rendering-token-count">{{ formattedHtmlRenderingTokenCount }} tokens</span>
+      </div>
+    </section>
+  </div>
+  <div v-else ref="markdownBody" class="markdown-body" v-html="renderedHtml" @click="handleMarkdownClick"></div>
   <Teleport to="body">
     <div v-if="previewUrl" class="image-preview-overlay" @click.self="previewUrl = null">
       <img :src="previewUrl" class="image-preview-img" @click="previewUrl = null" />
@@ -754,10 +881,9 @@ async function handleMarkdownClick(event: MouseEvent): Promise<void> {
     flex-direction: column;
     width: min(100%, 980px);
     min-width: min(100%, 320px);
-    height: min(72vh, 640px);
-    min-height: 320px;
+    min-height: 0;
     margin: 10px 0;
-    overflow: hidden;
+    overflow: visible;
     border: 1px solid $border-color;
     border-radius: $radius-md;
     background: $bg-card;
@@ -815,11 +941,65 @@ async function handleMarkdownClick(event: MouseEvent): Promise<void> {
   }
 
   .html-preview-frame {
+    display: block;
     width: 100%;
-    height: 100%;
-    flex: 1;
+    height: 1px;
+    min-height: 80px;
     border: 0;
     background: #ffffff;
+  }
+
+  .html-preview-card--loading {
+    justify-content: center;
+    min-height: 180px;
+    height: min(34vh, 280px);
+    background:
+      linear-gradient(135deg, rgba(var(--accent-primary-rgb), 0.05), rgba(var(--accent-info-rgb), 0.04)),
+      $bg-card;
+  }
+
+  .html-rendering-placeholder {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: $text-secondary;
+    font-family: $font-ui;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .html-rendering-text {
+    white-space: nowrap;
+  }
+
+  .html-rendering-token-count {
+    padding: 3px 8px;
+    border: 1px solid rgba(var(--accent-primary-rgb), 0.18);
+    border-radius: 999px;
+    background: rgba(var(--accent-primary-rgb), 0.08);
+    color: $text-muted;
+    font-family: $font-code;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    transition: color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .html-rendering-spinner {
+    width: 16px;
+    height: 16px;
+    border: 2px solid rgba(var(--accent-primary-rgb), 0.18);
+    border-top-color: $accent-primary;
+    border-radius: 50%;
+    animation: html-rendering-spin 0.8s linear infinite;
+  }
+}
+
+@keyframes html-rendering-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -853,7 +1033,7 @@ async function handleMarkdownClick(event: MouseEvent): Promise<void> {
   }
 
   .html-preview-card--surface {
-    height: min(78vh, 760px);
+    height: auto;
     margin: 0;
     border-radius: 10px;
     box-shadow: none;

@@ -9,6 +9,69 @@ import { getDb } from '../../db'
 import { MODEL_CONTEXT_TABLE } from '../../db/hermes/schemas'
 
 const PROVIDER_MODEL_CATALOG = buildProviderModelMap()
+const LOCAL_PROVIDER_KEY = 'local'
+
+function normalizeProviderSlug(value: string): string {
+  return value.trim().toLowerCase().replace(/ /g, '-')
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1'
+}
+
+function isLocalCustomProviderEntry(cp: { name?: unknown; base_url?: unknown }): boolean {
+  const name = String(cp?.name || '').trim()
+  const normalizedName = normalizeProviderSlug(name)
+  const baseUrl = String(cp?.base_url || '').trim()
+  if (!baseUrl) return false
+  try {
+    const isLoopback = isLoopbackHost(new URL(baseUrl).hostname.toLowerCase())
+    return isLoopback || normalizedName === LOCAL_PROVIDER_KEY || normalizedName.startsWith(`${LOCAL_PROVIDER_KEY}-`) || normalizedName.startsWith(`${LOCAL_PROVIDER_KEY}/`)
+  } catch {
+    return false
+  }
+}
+
+function extractLocalModelId(cp: { name?: unknown; model?: unknown }): string {
+  const model = String(cp?.model || '').trim()
+  if (model) return model
+  const name = String(cp?.name || '').trim()
+  const normalizedName = normalizeProviderSlug(name)
+  if (normalizedName.startsWith(`${LOCAL_PROVIDER_KEY}/`)) {
+    return name.slice(name.indexOf('/') + 1).trim()
+  }
+  if (normalizedName.startsWith(`${LOCAL_PROVIDER_KEY}-`)) {
+    return name.replace(/^local[\s-]+/i, '').trim()
+  }
+  return ''
+}
+
+function normalizeLocalProviderKey(provider: string, customProviders: Array<{ name?: unknown; base_url?: unknown }>): string {
+  const normalizedProvider = provider.trim().toLowerCase()
+  if (normalizedProvider === LOCAL_PROVIDER_KEY) return LOCAL_PROVIDER_KEY
+  if (!normalizedProvider.startsWith('custom:')) return provider
+  const customName = normalizeProviderSlug(provider.slice('custom:'.length))
+  if (customName === LOCAL_PROVIDER_KEY || customName.startsWith(`${LOCAL_PROVIDER_KEY}-`) || customName.startsWith(`${LOCAL_PROVIDER_KEY}/`)) return LOCAL_PROVIDER_KEY
+  const match = customProviders.find(cp => normalizeProviderSlug(String(cp?.name || '')) === customName)
+  return match && isLocalCustomProviderEntry(match) ? LOCAL_PROVIDER_KEY : provider
+}
+
+function localProviderLabel(localProviders: Array<{ name?: unknown }>): string {
+  const explicitLocal = localProviders.find(cp => normalizeProviderSlug(String(cp?.name || '')) === LOCAL_PROVIDER_KEY)
+  return String(explicitLocal?.name || 'local').trim() || LOCAL_PROVIDER_KEY
+}
+
+function localProviderBaseUrl(localProviders: Array<{ base_url?: unknown }>): string {
+  const first = localProviders.find(cp => String(cp?.base_url || '').trim())
+  return String(first?.base_url || '').trim().replace(/\/+$/, '')
+}
+
+function localProviderApiKey(localProviders: Array<{ api_key?: unknown }>): string {
+  const first = localProviders.find(cp => String(cp?.api_key || '').trim())
+  return String(first?.api_key || '').trim()
+}
+
+type CustomProviderConfigEntry = { name: string; base_url: string; model: string; api_key?: string }
 
 type ModelMeta = { preview?: boolean; disabled?: boolean; alias?: string }
 type AvailableGroup = { provider: string; label: string; base_url: string; models: string[]; api_key: string; builtin?: boolean; model_meta?: Record<string, ModelMeta>; available_models?: string[] }
@@ -269,20 +332,39 @@ export async function getAvailable(ctx: any) {
     }
 
     const customProviders = Array.isArray(config.custom_providers)
-      ? config.custom_providers as Array<{ name: string; base_url: string; model: string; api_key?: string }>
+      ? config.custom_providers as CustomProviderConfigEntry[]
       : []
+    if (currentDefaultProvider) {
+      currentDefaultProvider = normalizeLocalProviderKey(currentDefaultProvider, customProviders)
+    }
+
+    const localProviders = customProviders.filter(isLocalCustomProviderEntry)
+    if (localProviders.length > 0) {
+      const models = Array.from(new Set(localProviders.map(extractLocalModelId).filter(Boolean)))
+      if (models.length > 0) {
+        addGroup(
+          LOCAL_PROVIDER_KEY,
+          localProviderLabel(localProviders),
+          localProviderBaseUrl(localProviders),
+          models,
+          localProviderApiKey(localProviders),
+        )
+      }
+    }
 
     const customFetches = await Promise.allSettled(
-      customProviders.map(async cp => {
-        if (!cp.base_url) return null
-        const providerKey = `custom:${cp.name.trim().toLowerCase().replace(/ /g, '-')}`
-        const baseUrl = cp.base_url.replace(/\/+$/, '')
-        let models = [cp.model]
-        if (cp.api_key) {
-          try { const fetched = await fetchProviderModels(baseUrl, cp.api_key); if (fetched.length > 0) models = [...new Set([cp.model, ...fetched])] } catch { }
-        }
-        return { providerKey, label: cp.name, base_url: baseUrl, models, api_key: cp.api_key || '' }
-      }),
+      customProviders
+        .filter(cp => !isLocalCustomProviderEntry(cp))
+        .map(async cp => {
+          if (!cp.base_url) return null
+          const providerKey = `custom:${normalizeProviderSlug(cp.name)}`
+          const baseUrl = cp.base_url.replace(/\/+$/, '')
+          let models = [cp.model]
+          if (cp.api_key) {
+            try { const fetched = await fetchProviderModels(baseUrl, cp.api_key); if (fetched.length > 0) models = [...new Set([cp.model, ...fetched])] } catch { }
+          }
+          return { providerKey, label: cp.name, base_url: baseUrl, models, api_key: cp.api_key || '' }
+        }),
     )
 
     for (const result of customFetches) {

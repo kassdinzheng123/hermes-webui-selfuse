@@ -25,7 +25,7 @@ import { forceCompressBridgeHistory } from './compression'
 import { summarizeToolArguments } from './response-utils'
 import { buildDbHistory } from './compression'
 import { convertHistoryFormat } from './message-format'
-import type { ContentBlock, SessionState } from './types'
+import type { ContentBlock, ReasoningEffort, SessionState } from './types'
 import type { ChatMessage } from '../../../lib/context-compressor'
 
 const BRIDGE_USAGE_FLUSH_DELAY_MS = 200
@@ -57,7 +57,7 @@ function hasModelInGroups(groups: RunModelGroup[] | undefined, provider: string,
 export async function handleBridgeRun(
   nsp: ReturnType<Server['of']>,
   socket: Socket,
-  data: { input: string | ContentBlock[]; session_id?: string; model?: string; provider?: string; model_groups?: RunModelGroup[]; instructions?: string; source?: string },
+  data: { input: string | ContentBlock[]; session_id?: string; model?: string; provider?: string; model_groups?: RunModelGroup[]; instructions?: string; source?: string; reasoning_effort?: ReasoningEffort },
   profile: string,
   sessionMap: Map<string, SessionState>,
   gatewayManager: any,
@@ -187,6 +187,7 @@ export async function handleBridgeRun(
         ...(bridgeStorageInput !== undefined ? { storage_message: bridgeStorageInput } : {}),
         ...(resolvedModel ? { model: resolvedModel } : {}),
         ...(resolvedProvider ? { provider: resolvedProvider } : {}),
+        ...(data.reasoning_effort ? { reasoning_effort: data.reasoning_effort } : {}),
       },
     )
     state.runId = started.run_id

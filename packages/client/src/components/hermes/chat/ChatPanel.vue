@@ -542,6 +542,12 @@ function openSessionModelModal(sessionId: string) {
   showSessionModelModal.value = true;
 }
 
+function openActiveSessionModelModal() {
+  const session = chatStore.activeSession;
+  if (!session) return;
+  openSessionModelModal(session.id);
+}
+
 function isSessionModelGroupCollapsed(provider: string) {
   return !!sessionModelCollapsedGroups.value[provider];
 }
@@ -1103,7 +1109,7 @@ async function handleSessionModelCustomSubmit() {
             </div>
           </div>
         </div>
-        <ChatInput />
+        <ChatInput @open-model-selector="openActiveSessionModelModal" />
       </template>
       <ConversationMonitorPane
         v-else

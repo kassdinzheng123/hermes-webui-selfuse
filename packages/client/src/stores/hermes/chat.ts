@@ -11,6 +11,16 @@ import { detectThinkingBoundary } from '@/utils/thinking-parser'
 
 // Re-export ContentBlock for convenience
 export type ContentBlock = ContentBlockImport
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+const REASONING_EFFORT_KEY = 'hermes_reasoning_effort'
+const REASONING_EFFORT_VALUES: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+
+function normalizeReasoningEffort(value: unknown): ReasoningEffort {
+  return REASONING_EFFORT_VALUES.includes(value as ReasoningEffort)
+    ? value as ReasoningEffort
+    : 'medium'
+}
 
 export interface Attachment {
   id: string
@@ -343,9 +353,17 @@ export const useChatStore = defineStore('chat', () => {
 
   // 自动播放语音开关
   const autoPlaySpeechEnabled = ref(false)
+  // 思考强度：作为发送设置保存到本地，后续每次 run 随 payload 透传。
+  const reasoningEffort = ref<ReasoningEffort>(normalizeReasoningEffort(localStorage.getItem(REASONING_EFFORT_KEY)))
 
   function setAutoPlaySpeech(enabled: boolean) {
     autoPlaySpeechEnabled.value = enabled
+  }
+
+  function setReasoningEffort(effort: ReasoningEffort) {
+    const normalized = normalizeReasoningEffort(effort)
+    reasoningEffort.value = normalized
+    setItemBestEffort(REASONING_EFFORT_KEY, normalized)
   }
   const isStreaming = computed(() => {
     const sid = activeSessionId.value
@@ -495,6 +513,10 @@ export const useChatStore = defineStore('chat', () => {
         const timeout = setTimeout(() => reject(new Error('resume timeout')), 15_000)
         resumeSession(sessionId, (data) => {
           clearTimeout(timeout)
+          if (data.session_id !== sessionId || activeSessionId.value !== sessionId || activeSession.value?.id !== sessionId) {
+            resolve()
+            return
+          }
           if (data.isWorking) {
             serverWorking.value.add(sessionId)
           } else {
@@ -925,6 +947,7 @@ export const useChatStore = defineStore('chat', () => {
         })),
         queue_id: userMsg.id,
         source: (isBridgeSource ? 'cli' : 'api_server') as 'cli' | 'api_server',
+        reasoning_effort: reasoningEffort.value,
       }
 
       if (shouldQueue) {
@@ -1834,6 +1857,7 @@ export const useChatStore = defineStore('chat', () => {
         if (sid && !streamStates.value.has(sid)) {
           // Re-load messages via resume (server loads from DB)
           resumeSession(sid, (data) => {
+            if (data.session_id !== sid || activeSessionId.value !== sid || activeSession.value?.id !== sid) return
             if (data.isWorking) {
               serverWorking.value.add(sid)
             } else {
@@ -1936,6 +1960,7 @@ export const useChatStore = defineStore('chat', () => {
     queuedUserMessages,
     pendingApprovals,
     activePendingApproval,
+    reasoningEffort,
     removeQueuedMessage,
     isLoadingSessions,
     sessionsLoaded,
@@ -1959,6 +1984,7 @@ export const useChatStore = defineStore('chat', () => {
     noteReasoningEnd,
     clearThinkingObservationFor,
     setAutoPlaySpeech,
+    setReasoningEffort,
     playMessageSpeech,
   }
 })

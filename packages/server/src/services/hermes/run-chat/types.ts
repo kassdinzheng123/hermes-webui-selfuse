@@ -25,6 +25,8 @@ export interface SessionMessage {
   reasoning_content?: string | null
 }
 
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
 export interface QueuedRun {
   queue_id: string
   input: string | ContentBlock[]
@@ -32,6 +34,7 @@ export interface QueuedRun {
   provider?: string
   model_groups?: Array<{ provider: string; models: string[] }>
   instructions?: string
+  reasoning_effort?: ReasoningEffort
   profile: string
   source?: ChatRunSource
 }

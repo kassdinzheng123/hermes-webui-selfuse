@@ -23,7 +23,7 @@ import { calcAndUpdateUsage, estimateUsageTokensFromMessages } from './usage'
 import { handleMessage } from './message-format'
 import { countTokens, SUMMARY_PREFIX } from '../../../lib/context-compressor'
 import { getCompressionSnapshot } from '../../../db/hermes/compression-snapshot'
-import type { ContentBlock, SessionState, ChatRunSource } from './types'
+import type { ContentBlock, ReasoningEffort, SessionState, ChatRunSource } from './types'
 
 export function resolveRunSource(source?: string, sessionId?: string): ChatRunSource {
   const normalized = String(source || '').trim()
@@ -75,14 +75,14 @@ export async function loadSessionStateFromDb(sid: string, _sessionMap: Map<strin
 export async function handleApiRun(
   nsp: ReturnType<Server['of']>,
   socket: Socket,
-  data: { input: string | ContentBlock[]; session_id?: string; model?: string; provider?: string; instructions?: string; source?: string },
+  data: { input: string | ContentBlock[]; session_id?: string; model?: string; provider?: string; instructions?: string; source?: string; reasoning_effort?: ReasoningEffort },
   profile: string,
   sessionMap: Map<string, SessionState>,
   gatewayManager: any,
   skipUserMessage = false,
   dequeueNextQueuedRun: (socket: Socket, sessionId: string, fallbackProfile?: string) => void,
 ) {
-  const { input, session_id, model, provider, instructions } = data
+  const { input, session_id, model, provider, instructions, reasoning_effort } = data
 
   // Build full instructions with system prompt + workspace context
   let fullInstructions = instructions
@@ -177,6 +177,7 @@ export async function handleApiRun(
   try {
     const body: Record<string, any> = { input }
     if (model) body.model = model
+    if (reasoning_effort) body.reasoning = { effort: reasoning_effort }
     body.instructions = fullInstructions
     if (session_id) {
       const compressed = await buildCompressedHistory(session_id, profile, upstream, apiKey, emit, sessionMap)

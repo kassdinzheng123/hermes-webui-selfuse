@@ -19,7 +19,7 @@ import { handleBridgeRun } from './handle-bridge-run'
 import { handleAbort } from './abort'
 import { getOrCreateSession } from './compression'
 import { handleSessionCommand, isSessionCommand, parseSessionCommand } from './session-command'
-import type { ContentBlock, QueuedRun, SessionState } from './types'
+import type { ContentBlock, QueuedRun, ReasoningEffort, SessionState } from './types'
 
 export type { ContentBlock } from './types'
 
@@ -70,6 +70,7 @@ export class ChatRunSocket {
       model_groups?: Array<{ provider: string; models: string[] }>
       queue_id?: string
       source?: string
+      reasoning_effort?: ReasoningEffort
     }) => {
       if (data.session_id) {
         const state = getOrCreateSession(this.sessionMap, data.session_id)
@@ -107,6 +108,7 @@ export class ChatRunSocket {
             provider: data.provider,
             model_groups: data.model_groups,
             instructions: data.instructions,
+            reasoning_effort: data.reasoning_effort,
             profile: currentProfile(),
             source,
           })
@@ -203,6 +205,7 @@ export class ChatRunSocket {
       model_groups?: Array<{ provider: string; models: string[] }>
       instructions?: string
       source?: string
+      reasoning_effort?: ReasoningEffort
     },
     profile: string,
     skipUserMessage = false,
@@ -289,6 +292,7 @@ export class ChatRunSocket {
       model_groups: next.model_groups,
       instructions: next.instructions,
       source: next.source,
+      reasoning_effort: next.reasoning_effort,
     }, next.profile || fallbackProfile, true)
   }
 

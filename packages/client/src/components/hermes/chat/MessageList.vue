@@ -3,6 +3,8 @@ import { ref, computed, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import MessageItem from "./MessageItem.vue";
 import { useChatStore } from "@/stores/hermes/chat";
+import { parseThinking, stripThinkingPlaceholders } from "@/utils/thinking-parser";
+import type { Message } from "@/stores/hermes/chat";
 
 const chatStore = useChatStore();
 const { t } = useI18n();
@@ -37,16 +39,24 @@ const currentToolCalls = computed(() => {
   return [...tools].reverse();
 });
 
+function hasVisibleAssistantContent(message: Message): boolean {
+  if (message.attachments?.length) return true;
+
+  const parsed = parseThinking(message.content || "", { streaming: !!message.isStreaming });
+  const visibleBody = stripThinkingPlaceholders(parsed.body || "").trim();
+  const visibleReasoning = stripThinkingPlaceholders(message.reasoning || "").trim();
+  const visibleThinking = [
+    ...parsed.segments,
+    parsed.pending || "",
+  ].some((part) => stripThinkingPlaceholders(part).trim().length > 0);
+
+  return visibleBody.length > 0 || visibleReasoning.length > 0 || visibleThinking;
+}
+
 const displayMessages = computed(() =>
   chatStore.messages.filter((m) => {
     if (m.role === "tool") return false;
-    if (
-      m.role === "assistant" &&
-      m.isStreaming &&
-      !m.content?.trim() &&
-      !!m.reasoning?.trim() &&
-      currentToolCalls.value.length === 0
-    ) {
+    if (m.role === "assistant" && !hasVisibleAssistantContent(m)) {
       return false;
     }
     return true;

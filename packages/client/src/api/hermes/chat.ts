@@ -11,6 +11,8 @@ export interface ChatMessage {
   content: string | ContentBlock[]
 }
 
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
 export interface StartRunRequest {
   input: string | ContentBlock[]
   instructions?: string
@@ -20,6 +22,7 @@ export interface StartRunRequest {
   model_groups?: Array<{ provider: string; models: string[] }>
   queue_id?: string
   source?: 'api_server' | 'cli'
+  reasoning_effort?: ReasoningEffort
 }
 
 export interface StartRunResponse {

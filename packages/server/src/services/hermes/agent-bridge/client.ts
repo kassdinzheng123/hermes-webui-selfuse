@@ -33,6 +33,7 @@ export interface AgentBridgeChatOptions {
   storage_message?: AgentBridgeMessage
   model?: string
   provider?: string
+  reasoning_effort?: string
 }
 
 export type AgentBridgeMessage =
@@ -325,6 +326,7 @@ export class AgentBridgeClient {
       ...(profile ? { profile } : {}),
       ...(options.model ? { model: options.model } : {}),
       ...(options.provider ? { provider: options.provider } : {}),
+      ...(options.reasoning_effort ? { reasoning_effort: options.reasoning_effort } : {}),
       ...(options.force_compress ? { force_compress: true } : {}),
     })
   }

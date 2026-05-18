@@ -16,6 +16,75 @@ const PLACEHOLDER_SUFFIX = '\u0000'
 
 const FENCED_RE = /(^|\n)( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2\3[ \t]*(?=\n|$)/g
 const INLINE_CODE_RE = /`[^`\n]*`/g
+const THINKING_PLACEHOLDER_PHRASES = [
+  // Mirrors hermes-agent agent/display.py KawaiiSpinner.THINKING_VERBS.
+  'pondering',
+  'contemplating',
+  'musing',
+  'cogitating',
+  'ruminating',
+  'deliberating',
+  'mulling',
+  'reflecting',
+  'processing',
+  'reasoning',
+  'analyzing',
+  'computing',
+  'synthesizing',
+  'formulating',
+  'brainstorming',
+  // Legacy/UI variants already observed in persisted Hermes output.
+  'thinking',
+  // Built-in hermes-agent skin_engine.py thinking_verbs.
+  'forging',
+  'marching',
+  'sizing the field',
+  'holding the line',
+  'hammering plans',
+  'tempering steel',
+  'plotting impact',
+  'raising the shield',
+  'charting currents',
+  'sounding the depth',
+  'reading foam lines',
+  'steering the trident',
+  'tracking undertow',
+  'plotting sea lanes',
+  'calling the swell',
+  'measuring pressure',
+  'finding traction',
+  'measuring the grade',
+  'resetting the boulder',
+  'counting the ascent',
+  'testing leverage',
+  'setting the shoulder',
+  'pushing uphill',
+  'enduring the loop',
+  'banking into the draft',
+  'measuring burn',
+  'reading the updraft',
+  'tracking ember fall',
+  'setting wing angle',
+  'holding the flame core',
+  'plotting a hot landing',
+  'coiling for lift',
+]
+const THINKING_PLACEHOLDER_PHRASE_RE = `(?:${THINKING_PLACEHOLDER_PHRASES.join('|')})`
+const THINKING_PLACEHOLDER_FACE =
+  `(?=[^A-Za-z\\n]{1,40}\\s+${THINKING_PLACEHOLDER_PHRASE_RE}(?:…|\\.{3}))[^A-Za-z\\n]*[^\\x00-\\x7F][^A-Za-z\\n]*`
+const THINKING_PLACEHOLDER_PREFIX = `${THINKING_PLACEHOLDER_FACE}\\s+${THINKING_PLACEHOLDER_PHRASE_RE}(?:…|\\.{3})`
+const THINKING_PLACEHOLDER_LINE_RE = new RegExp(
+  `^[^\\S\\n]*(?:>\\s*)?${THINKING_PLACEHOLDER_PREFIX}[^\\S\\n\\r]*\\r?$`,
+  'i',
+)
+const THINKING_PARENTHESES_PLACEHOLDER_LINE_RE =
+  /^[^\S\n]*(?:>\s*)?\([^\n)]*\)[^\n]*\bing(?:…|\.{3})[^\S\n\r]*\r?$/i
+const THINKING_PLACEHOLDER_PREFIX_RE = new RegExp(
+  `^([^\\S\\n]*(?:>\\s*)?)${THINKING_PLACEHOLDER_PREFIX}(?=\\*\\*)`,
+  'i',
+)
+const THINKING_PARENTHESES_PLACEHOLDER_PREFIX_RE =
+  /^([^\S\n]*(?:>\s*)?)\([^\n)]*\)[^\n]*\bing(?:…|\.{3})(?=\*\*)/i
 
 function protectCodeBlocks(input: string): { masked: string; blocks: string[] } {
   const blocks: string[] = []
@@ -48,8 +117,24 @@ function restoreCodeBlocks(text: string, blocks: string[]): string {
   return restored
 }
 
+export function stripThinkingPlaceholders(text: string): string {
+  if (!text) return text
+
+  const { masked, blocks } = protectCodeBlocks(text)
+  const stripped = masked
+    .split('\n')
+    .map(line => line
+      .replace(THINKING_PLACEHOLDER_PREFIX_RE, '$1')
+      .replace(THINKING_PARENTHESES_PLACEHOLDER_PREFIX_RE, '$1'))
+    .filter(line => !THINKING_PLACEHOLDER_LINE_RE.test(line))
+    .filter(line => !THINKING_PARENTHESES_PLACEHOLDER_LINE_RE.test(line))
+    .join('\n')
+
+  return restoreCodeBlocks(stripped, blocks)
+}
+
 export function parseThinking(content: string, opts: ParseOptions): ParsedThinking {
-  const { masked, blocks } = protectCodeBlocks(content)
+  const { masked, blocks } = protectCodeBlocks(stripThinkingPlaceholders(content))
 
   const segments: string[] = []
   let pending: string | null = null
@@ -78,11 +163,14 @@ export function parseThinking(content: string, opts: ParseOptions): ParsedThinki
     body += rest
   }
 
+  const restoredSegments = segments.map(s => stripThinkingPlaceholders(restoreCodeBlocks(s, blocks)))
+  const restoredPending = pending === null ? null : stripThinkingPlaceholders(restoreCodeBlocks(pending, blocks))
+
   return {
-    segments: segments.map(s => restoreCodeBlocks(s, blocks)),
-    pending: pending === null ? null : restoreCodeBlocks(pending, blocks),
-    body: restoreCodeBlocks(body, blocks),
-    hasThinking: segments.length > 0 || pending !== null,
+    segments: restoredSegments,
+    pending: restoredPending,
+    body: stripThinkingPlaceholders(restoreCodeBlocks(body, blocks)),
+    hasThinking: restoredSegments.some(s => s.length > 0) || !!restoredPending,
   }
 }
 

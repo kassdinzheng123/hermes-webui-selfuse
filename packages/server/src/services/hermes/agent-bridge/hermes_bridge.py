@@ -385,14 +385,26 @@ def _load_enabled_toolsets() -> list[str] | None:
 
 
 def _load_reasoning_config() -> dict[str, Any] | None:
-    _ensure_agent_imports()
+    effort = str((_load_cfg().get("agent") or {}).get("reasoning_effort", "") or "").strip()
+    return _parse_reasoning_config(effort)
+
+
+def _parse_reasoning_config(effort: str | None) -> dict[str, Any] | None:
+    raw = str(effort or "").strip().lower()
+    if not raw:
+        return None
     try:
+        _ensure_agent_imports()
         from hermes_constants import parse_reasoning_effort
 
-        effort = str((_load_cfg().get("agent") or {}).get("reasoning_effort", "") or "").strip()
-        return parse_reasoning_effort(effort)
+        parsed = parse_reasoning_effort(raw)
+        if parsed is not None:
+            return parsed
     except Exception:
-        return None
+        pass
+    if raw in {"low", "medium", "high", "xhigh", "max"}:
+        return {"enabled": True, "effort": raw}
+    return None
 
 
 def _load_service_tier() -> str | None:
@@ -958,6 +970,7 @@ class AgentPool:
         force_compress: bool = False,
         model: str | None = None,
         provider: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> RunRecord:
         session = self.get_or_create(session_id, profile=profile, model=model, provider=provider)
         with session.lock:
@@ -973,14 +986,14 @@ class AgentPool:
 
         thread = threading.Thread(
             target=self._run_chat,
-            args=(session, record, message, storage_message, instructions, conversation_history, profile, force_compress),
+            args=(session, record, message, storage_message, instructions, conversation_history, profile, force_compress, reasoning_effort),
             daemon=True,
             name=f"hermes-bridge-run-{run_id[:8]}",
         )
         thread.start()
         return record
 
-    def _run_chat(self, session: AgentSession, record: RunRecord, message: Any, storage_message: Any | None = None, instructions: str | None = None, conversation_history: list[dict[str, Any]] | None = None, profile: str | None = None, force_compress: bool = False) -> None:
+    def _run_chat(self, session: AgentSession, record: RunRecord, message: Any, storage_message: Any | None = None, instructions: str | None = None, conversation_history: list[dict[str, Any]] | None = None, profile: str | None = None, force_compress: bool = False, reasoning_effort: str | None = None) -> None:
         with self._run_lock:
             with _profile_env(profile):
                 def stream_callback(delta: str) -> None:
@@ -988,10 +1001,14 @@ class AgentPool:
                         record.deltas.append(str(delta))
 
                 try:
+                    previous_reasoning_config = getattr(session.agent, "reasoning_config", None)
                     previous_approval_callback = None
                     previous_exec_ask = os.environ.get("HERMES_EXEC_ASK")
                     approval_session_token = None
                     registered_gateway_approval_session = None
+                    parsed_reasoning_config = _parse_reasoning_config(reasoning_effort)
+                    if parsed_reasoning_config is not None:
+                        session.agent.reasoning_config = parsed_reasoning_config
                     try:
                         from tools.terminal_tool import _get_approval_callback, set_approval_callback
                         from tools.approval import register_gateway_notify, set_current_session_key
@@ -1058,6 +1075,7 @@ class AgentPool:
                         session.current_run_id = None
                         session.last_used_at = time.time()
                 finally:
+                    session.agent.reasoning_config = previous_reasoning_config
                     try:
                         from tools.terminal_tool import set_approval_callback
 
@@ -1276,6 +1294,7 @@ class BridgeServer:
             profile = req.get("profile")
             model = req.get("model")
             provider = req.get("provider")
+            reasoning_effort = req.get("reasoning_effort")
             record = self.pool.start_chat(
                 session_id,
                 message,
@@ -1286,6 +1305,7 @@ class BridgeServer:
                 bool(req.get("force_compress")),
                 model,
                 provider,
+                reasoning_effort,
             )
             if req.get("wait"):
                 timeout = float(req.get("timeout", 0) or 0)

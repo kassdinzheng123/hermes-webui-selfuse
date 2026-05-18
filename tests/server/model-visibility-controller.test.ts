@@ -230,6 +230,38 @@ describe('models controller — model visibility', () => {
     expect(ctx.body.default_provider).toBe('Custom')
   })
 
+  it('collapses local custom provider entries into one local provider without dynamic discovery', async () => {
+    mockReadConfigYaml.mockResolvedValue({
+      model: { default: 'kimi-k2.6', provider: 'custom:local-kimi-k2.6' },
+      custom_providers: [
+        { name: 'Local kimi-k2.6', base_url: 'http://127.0.0.1:8317/v1', api_key: 'sk-local', model: 'kimi-k2.6' },
+        { name: 'Local deepseek-v4-pro', base_url: 'http://127.0.0.1:8317/v1', api_key: 'sk-local', model: 'deepseek-v4-pro' },
+        { name: 'Local deepseek-v4-flash', base_url: 'http://127.0.0.1:8317/v1', api_key: 'sk-local', model: 'deepseek-v4-flash' },
+        { name: 'Local glm-5.1', base_url: 'http://127.0.0.1:8317/v1', api_key: 'sk-local', model: 'glm-5.1' },
+        { name: 'Local gpt-5.5', base_url: 'http://127.0.0.1:8317/v1', api_key: 'sk-local', model: 'gpt-5.5' },
+        { name: 'Local gpt-5.4-mini', base_url: 'http://127.0.0.1:8317/v1', api_key: 'sk-local', model: 'gpt-5.4-mini' },
+      ],
+    })
+    mockFetchProviderModels.mockResolvedValue(['should-not-leak'])
+
+    const ctx = makeCtx()
+    await ctrl.getAvailable(ctx)
+
+    expect(ctx.status).toBe(200)
+    const localGroup = ctx.body.groups.find((group: any) => group.provider === 'local')
+    expect(localGroup).toMatchObject({
+      provider: 'local',
+      label: 'local',
+      base_url: 'http://127.0.0.1:8317/v1',
+      models: ['kimi-k2.6', 'deepseek-v4-pro', 'deepseek-v4-flash', 'glm-5.1', 'gpt-5.5', 'gpt-5.4-mini'],
+      available_models: ['kimi-k2.6', 'deepseek-v4-pro', 'deepseek-v4-flash', 'glm-5.1', 'gpt-5.5', 'gpt-5.4-mini'],
+    })
+    expect(ctx.body.groups.some((group: any) => group.provider.startsWith('custom:local-'))).toBe(false)
+    expect(ctx.body.default).toBe('kimi-k2.6')
+    expect(ctx.body.default_provider).toBe('local')
+    expect(mockFetchProviderModels).not.toHaveBeenCalled()
+  })
+
   it('saves include visibility in web-ui app config only', async () => {
     mockReadAppConfig.mockResolvedValue({ copilotEnabled: true })
     mockWriteAppConfig.mockResolvedValue({

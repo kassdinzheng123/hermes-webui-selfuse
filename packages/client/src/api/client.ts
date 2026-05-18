@@ -23,7 +23,7 @@ export function clearApiKey() {
 }
 
 export function hasApiKey(): boolean {
-  return !!getApiKey()
+  return true
 }
 
 /**

@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { parseThinking, countThinkingChars, detectThinkingBoundary } from '@/utils/thinking-parser'
+import {
+  parseThinking,
+  countThinkingChars,
+  detectThinkingBoundary,
+  stripThinkingPlaceholders,
+} from '@/utils/thinking-parser'
 
 describe('parseThinking', () => {
   it('splits a single closed <think> block from body', () => {
@@ -124,6 +129,86 @@ describe('parseThinking', () => {
     const after = parseThinking('<think>hi</think>done', { streaming: true })
     expect(after.segments).toEqual(['hi'])
     expect(after.body).toBe('done')
+  })
+
+  it('strips Hermes thinking placeholder lines from visible body', () => {
+    const r = parseThinking('◉_◉ reasoning…\nvisible\n◉_◉ reasoning...', { streaming: false })
+    expect(r.hasThinking).toBe(false)
+    expect(r.body).toBe('visible')
+  })
+
+  it('strips Hermes kaomoji deliberating placeholder lines from visible body', () => {
+    const r = parseThinking('(¬_¬) deliberating...\nvisible', { streaming: false })
+    expect(r.hasThinking).toBe(false)
+    expect(r.body).toBe('visible')
+  })
+
+  it('strips Hermes thinking placeholder lines from thinking segments', () => {
+    const r = parseThinking('<think>◉_◉ reasoning…\nreal thought</think>body', { streaming: false })
+    expect(r.segments).toEqual(['real thought'])
+    expect(r.body).toBe('body')
+  })
+})
+
+describe('stripThinkingPlaceholders', () => {
+  it('removes placeholder-only reasoning and thinking lines', () => {
+    expect(stripThinkingPlaceholders('before\n◉_◉ reasoning…\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n◉_◉ thinking...\nafter')).toBe('before\nafter')
+  })
+
+  it('removes observed Hermes kaomoji placeholder variants', () => {
+    expect(stripThinkingPlaceholders('before\n(¬_¬) deliberating...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n٩(๑❛ᴗ❛๑)۶ deliberating...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n( •_•)>⌐■-■ musing...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n( •_•)>⌐■-■ pondering…\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\nಠ_ಠ pondering...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\nಠ_ಠ synthesizing...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\nಠ_ಠ synthesizing…\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n◉_◉ computing...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n(°ロ°) formulating...\nafter')).toBe('before\nafter')
+  })
+
+  it('removes built-in skin placeholder phrases from Hermes source', () => {
+    expect(stripThinkingPlaceholders('before\n(⚔) holding the line...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n(Ψ) charting currents...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n(◉) finding traction...\nafter')).toBe('before\nafter')
+    expect(stripThinkingPlaceholders('before\n(🔥) plotting a hot landing...\nafter')).toBe('before\nafter')
+  })
+
+  it('removes quote-wrapped placeholder lines', () => {
+    expect(stripThinkingPlaceholders('before\n> (¬_¬) deliberating...\nafter')).toBe('before\nafter')
+  })
+
+  it('preserves markdown headings attached after a placeholder prefix', () => {
+    expect(stripThinkingPlaceholders('(⊙_⊙) cogitating...**Searching for details**')).toBe('**Searching for details**')
+    expect(stripThinkingPlaceholders('◉_◉ reasoning...**Gathering project details**')).toBe('**Gathering project details**')
+    expect(stripThinkingPlaceholders('ಠ_ಠ synthesizing...**Synthesizing answer**')).toBe('**Synthesizing answer**')
+    expect(stripThinkingPlaceholders('( •_•)>⌐■-■ pondering…**Next section**')).toBe('**Next section**')
+  })
+
+  it('preserves non-placeholder body text', () => {
+    const src = 'keep ◉_◉ reasoning… when it is inline'
+    expect(stripThinkingPlaceholders(src)).toBe(src)
+  })
+
+  it('preserves inline kaomoji placeholder-like prose', () => {
+    const src = 'keep (¬_¬) deliberating... when it is inline'
+    expect(stripThinkingPlaceholders(src)).toBe(src)
+  })
+
+  it('preserves plain markdown list items that use placeholder verbs', () => {
+    expect(stripThinkingPlaceholders('- synthesizing...')).toBe('- synthesizing...')
+    expect(stripThinkingPlaceholders('* analyzing...')).toBe('* analyzing...')
+  })
+
+  it('preserves inline parenthesized prose', () => {
+    const src = 'keep ( •_•)>⌐■-■ pondering… when it is inline'
+    expect(stripThinkingPlaceholders(src)).toBe(src)
+  })
+
+  it('does not remove placeholders inside code', () => {
+    const src = '```txt\n◉_◉ reasoning…\n```'
+    expect(stripThinkingPlaceholders(src)).toBe(src)
   })
 })
 

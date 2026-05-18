@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type { Message, ContentBlock } from "@/stores/hermes/chat";
-import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import { useMessage } from "naive-ui";
 import { downloadFile } from "@/api/hermes/download";
 	import { getApiKey } from "@/api/client";
 import { copyToClipboard } from "@/utils/clipboard";
 import MarkdownRenderer from "./MarkdownRenderer.vue";
-import { parseThinking, countThinkingChars } from "@/utils/thinking-parser";
+import { parseThinking, countThinkingChars, stripThinkingPlaceholders } from "@/utils/thinking-parser";
 import { useChatStore } from "@/stores/hermes/chat";
 import { useSettingsStore } from "@/stores/hermes/settings";
 import {
@@ -204,16 +204,18 @@ async function copyBubbleContent() {
 const parsedThinking = computed(() =>
   parseThinking(props.message.content || "", { streaming: !!props.message.isStreaming }),
 );
+const sanitizedMessageContent = computed(() => stripThinkingPlaceholders(props.message.content || ""));
+const sanitizedReasoning = computed(() => stripThinkingPlaceholders(props.message.reasoning || ""));
 
 // 优先使用来自 reasoning 字段/事件的思考文本；否则回退到从 content 解析的 <think> 标签。
 // 若两者共存，则拼接展示（罕见，但保持信息不丢）。
-const hasReasoningField = computed(() => !!(props.message.reasoning && props.message.reasoning.length > 0));
+const hasReasoningField = computed(() => sanitizedReasoning.value.length > 0);
 
 const hasThinking = computed(() => hasReasoningField.value || parsedThinking.value.hasThinking);
 
 const thinkingFullText = computed(() => {
   const parts: string[] = [];
-  if (props.message.reasoning) parts.push(props.message.reasoning);
+  if (sanitizedReasoning.value) parts.push(sanitizedReasoning.value);
   parts.push(...parsedThinking.value.segments);
   if (parsedThinking.value.pending) parts.push(parsedThinking.value.pending);
   return parts.join("\n\n");
@@ -221,7 +223,7 @@ const thinkingFullText = computed(() => {
 
 const thinkingCharCount = computed(() => {
   let count = countThinkingChars(parsedThinking.value);
-  if (props.message.reasoning) count += props.message.reasoning.length;
+  if (sanitizedReasoning.value) count += sanitizedReasoning.value.length;
   return count;
 });
 
@@ -229,34 +231,17 @@ const thinkingCharCount = computed(() => {
 const thinkingStreamingNow = computed(() => {
   if (!props.message.isStreaming) return false;
   if (parsedThinking.value.pending !== null) return true;
-  if (hasReasoningField.value && !props.message.content) return true;
+  if (hasReasoningField.value && !sanitizedMessageContent.value) return true;
   return false;
 });
 
 const thinkingOverride = ref<boolean | null>(null);
-const htmlAutoOpenToken = ref(0);
 
 const thinkingExpanded = computed(() => {
   if (thinkingStreamingNow.value) return true;
   if (thinkingOverride.value !== null) return thinkingOverride.value;
   return !!settingsStore.display.show_reasoning;
 });
-
-watch(
-  () => props.message.isStreaming,
-  (isStreaming, wasStreaming) => {
-    if (props.message.role === 'assistant' && wasStreaming && !isStreaming) {
-      htmlAutoOpenToken.value += 1;
-    }
-  },
-);
-
-const shouldAutoOpenHtmlPreview = computed(() =>
-  props.message.role === 'assistant' &&
-  !props.message.isStreaming &&
-  htmlAutoOpenToken.value > 0 &&
-  settingsStore.display.auto_html_preview !== false,
-);
 
 function toggleThinking() {
   thinkingOverride.value = !thinkingExpanded.value;
@@ -885,7 +870,8 @@ onBeforeUnmount(() => {
             <MarkdownRenderer
               v-if="parsedThinking.body && message.role === 'assistant'"
               :content="parsedThinking.body"
-              :auto-open-html-preview="shouldAutoOpenHtmlPreview"
+              :defer-html-render="message.isStreaming"
+              :defer-html-placeholder="true"
             />
 
             <!-- Render user message content -->
@@ -931,9 +917,10 @@ onBeforeUnmount(() => {
 
             <!-- Render assistant message content -->
             <MarkdownRenderer
-              v-if="message.role === 'assistant' && message.content && !parsedThinking.body"
-              :content="message.content"
-              :auto-open-html-preview="shouldAutoOpenHtmlPreview"
+              v-if="message.role === 'assistant' && sanitizedMessageContent && !parsedThinking.body"
+              :content="sanitizedMessageContent"
+              :defer-html-render="message.isStreaming"
+              :defer-html-placeholder="true"
             />
 
             <!-- Render system message content -->
@@ -959,7 +946,7 @@ onBeforeUnmount(() => {
               <MarkdownRenderer :content="message.content" />
             </div>
 
-            <span v-if="message.isStreaming && !message.content" class="streaming-dots">
+            <span v-if="message.isStreaming && !sanitizedMessageContent" class="streaming-dots">
               <span></span><span></span><span></span>
             </span>
           </div>

@@ -5,13 +5,17 @@ import { useAppStore } from '@/stores/hermes/app'
 import { useProfilesStore } from '@/stores/hermes/profiles'
 import { fetchContextLength } from '@/api/hermes/sessions'
 import { setModelContext } from '@/api/hermes/model-context'
-import { NButton, NTooltip, NSwitch, NModal, NInputNumber, useMessage } from 'naive-ui'
+import { NButton, NTooltip, NSwitch, NModal, NInputNumber, NSelect, useMessage } from 'naive-ui'
 import { computed, ref, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const chatStore = useChatStore()
+const emit = defineEmits<{
+  openModelSelector: []
+}>()
 const { t } = useI18n()
 const message = useMessage()
+const appStore = useAppStore()
 const inputText = ref('')
 const textareaRef = ref<HTMLTextAreaElement>()
 const commandDropdownRef = ref<HTMLDivElement>()
@@ -20,6 +24,25 @@ const attachments = ref<Attachment[]>([])
 const isDragging = ref(false)
 const dragCounter = ref(0)
 const isComposing = ref(false)
+
+const reasoningEffortOptions = ['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({
+  label: value,
+  value,
+}))
+
+const activeModelDisplayName = computed(() => {
+  const session = chatStore.activeSession
+  const model = session?.model || appStore.selectedModel
+  const provider = session?.provider || appStore.selectedProvider
+  return model ? appStore.displayModelName(model, provider) : 'model'
+})
+
+const activeModelTooltip = computed(() => {
+  const session = chatStore.activeSession
+  const model = session?.model || appStore.selectedModel
+  const provider = session?.provider || appStore.selectedProvider
+  return provider && model ? `${provider} / ${model}` : model || 'model'
+})
 
 const bridgeCommands = computed(() => [
   { name: 'usage', args: '', description: t('chat.slashCommands.usage') },
@@ -159,7 +182,6 @@ async function saveContextLimit() {
 
   isSavingContextLimit.value = true
   try {
-    const appStore = useAppStore()
     const provider = appStore.selectedProvider || ''
     const model = appStore.selectedModel || ''
 
@@ -190,7 +212,7 @@ async function loadContextLength() {
 
 onMounted(loadContextLength)
 watch(() => useProfilesStore().activeProfileName, loadContextLength)
-watch(() => useAppStore().selectedModel, loadContextLength)
+watch(() => appStore.selectedModel, loadContextLength)
 
 const totalTokens = computed(() => {
   const input = chatStore.activeSession?.inputTokens ?? 0
@@ -430,6 +452,31 @@ function isImage(type: string): boolean {
         />
       </div>
 
+      <div class="model-select-control">
+        <span class="model-select-label">model</span>
+        <button
+          type="button"
+          class="model-select-button"
+          :title="activeModelTooltip"
+          @click="emit('openModelSelector')"
+        >
+          <span class="model-select-text">{{ activeModelDisplayName }}</span>
+          <svg class="model-select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="reasoning-effort-control">
+        <span class="reasoning-effort-label">reasoning</span>
+        <NSelect
+          size="tiny"
+          :value="chatStore.reasoningEffort"
+          :options="reasoningEffortOptions"
+          :consistent-menu-width="false"
+          @update:value="chatStore.setReasoningEffort"
+        />
+      </div>
 
       <span v-if="totalTokens > 0" class="context-info" :class="{ 'context-warning': usagePercent > 80 }">
         {{ formatTokens(totalTokens) }} /
@@ -639,6 +686,64 @@ function isImage(type: string): boolean {
   }
 }
 
+.model-select-control,
+.reasoning-effort-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid $border-light;
+}
+
+.model-select-label,
+.reasoning-effort-label {
+  font-size: 11px;
+  color: $text-muted;
+  line-height: 1;
+}
+
+.model-select-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(30vw, 260px);
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid $border-light;
+  border-radius: 14px;
+  background: $bg-card;
+  color: $text-secondary;
+  cursor: pointer;
+  font-family: $font-ui;
+  font-size: 13px;
+  line-height: 1;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+
+  &:hover {
+    color: $text-primary;
+    border-color: $border-color;
+    background: rgba(var(--accent-primary-rgb), 0.04);
+  }
+}
+
+.model-select-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-select-chevron {
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+.reasoning-effort-control {
+  :deep(.n-select) {
+    width: 86px;
+  }
+}
 
 .context-info {
   font-size: 11px;
